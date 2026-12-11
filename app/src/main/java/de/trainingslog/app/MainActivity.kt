@@ -31,6 +31,7 @@ import de.trainingslog.app.ui.ExerciseScreen
 import de.trainingslog.app.ui.Notifier
 import de.trainingslog.app.ui.OverviewScreen
 import de.trainingslog.app.ui.SettingsScreen
+import de.trainingslog.app.ui.WorkoutScreen
 import de.trainingslog.app.ui.theme.Tl
 import de.trainingslog.app.ui.theme.TrainingslogTheme
 import kotlinx.coroutines.launch
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
 private const val OVERVIEW = -1L
 private const val SETTINGS = -2L
+private const val WORKOUT = -3L
 
 @Composable
 private fun App(vm: MainViewModel) {
@@ -72,7 +74,9 @@ private fun App(vm: MainViewModel) {
                 onAdd = { scope.launch { val id = vm.addExercise(dayId); editNew = id; route = id } },
                 onSettings = { route = SETTINGS },
                 remindersOn = reminders.enabled,
+                onStartWorkout = { route = WORKOUT },
             )
+            WORKOUT -> WorkoutScreen(state, dayId, vm, onClose = { route = OVERVIEW }, notify = notify)
             SETTINGS -> SettingsScreen(state, vm, onBack = { route = OVERVIEW }, notify = notify)
             else -> ExerciseScreen(
                 state = state, exerciseId = route, startEditing = editNew == route, vm = vm,

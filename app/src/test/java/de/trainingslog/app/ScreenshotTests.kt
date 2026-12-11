@@ -165,3 +165,18 @@ class WidgetScreenshotTest {
 
     @Test fun none() = shot("none", emptyList())
 }
+
+class ScreenshotWorkoutTest : ScreenshotBase() {
+    @Test @Config(qualifiers = "w411dp-h1700dp-xxhdpi")
+    fun workout() {
+        seed()
+        waitFor("24 kg × 11")
+        shoot("w411_workout_0_overview")
+        rule.onNodeWithText("▶ Training starten · Brust/Rücken").performClick()
+        waitFor("Speichern & weiter")
+        shoot("w411_workout_1_start")
+        rule.onNodeWithText("Speichern & weiter").performClick()
+        waitFor("Heute: KG × 10 · KG × 7")
+        shoot("w411_workout_2_after_save")
+    }
+}

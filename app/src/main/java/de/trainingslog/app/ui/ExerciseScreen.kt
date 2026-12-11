@@ -318,10 +318,10 @@ private fun Stats(logs: List<SessionLog>) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EntryFormContent(form: EntryForm) {
+internal fun EntryFormContent(form: EntryForm, showDate: Boolean = true) {
     val c = Tl.c
     var picker by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (showDate) Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Datum", fontSize = 14.sp, color = c.mute, modifier = Modifier.weight(1f))
         Row(
             Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).border(1.5.dp, c.line, RoundedCornerShape(10.dp))

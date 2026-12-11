@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -58,6 +59,7 @@ fun OverviewScreen(
     onAdd: () -> Unit,
     onSettings: () -> Unit,
     remindersOn: Boolean = true,
+    onStartWorkout: () -> Unit = {},
 ) {
     val c = Tl.c
     val day = state.days.firstOrNull { it.id == dayId }
@@ -82,8 +84,8 @@ fun OverviewScreen(
         }
         val nav = WindowInsets.navigationBars.asPaddingValues()
         LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp + nav.calculateBottomPadding()),
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
         ) {
             item {
                 val today = java.time.LocalDate.now()
@@ -104,6 +106,24 @@ fun OverviewScreen(
                     contentAlignment = Alignment.Center,
                 ) { Text("+ Übung hinzufügen", fontWeight = FontWeight.SemiBold, color = c.mute) }
             }
+        }
+        // Start / resume today's workout for this day
+        val today = java.time.LocalDate.now()
+        val done = exercises.count { e -> state.logs(e.id).any { it.date == today } }
+        HorizontalDivider(color = c.line)
+        Box(
+            Modifier.fillMaxWidth().background(c.bg)
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp + nav.calculateBottomPadding()),
+        ) {
+            PrimaryButton(
+                when {
+                    exercises.isNotEmpty() && done == exercises.size -> "✓ Training ansehen · ${day?.name.orEmpty()}"
+                    done > 0 -> "▶ Training fortsetzen · $done/${exercises.size}"
+                    else -> "▶ Training starten · ${day?.name.orEmpty()}"
+                },
+                onClick = onStartWorkout, enabled = exercises.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            )
         }
     }
 }

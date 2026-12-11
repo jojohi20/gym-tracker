@@ -41,11 +41,14 @@ abstract class ScreenshotBase {
         // Klimmzüge: bodyweight; KH-Brustdrücken: progressing weight
         val pull = ex.first { it.name == "Klimmzüge breit" }
         val press = ex.first { it.name == "KH-Brustdrücken 30°" }
+        val curls = ex.first { it.name == "Preacher Curls" }
         var w = 22.0; var r = 8
         for (i in 0 until 9) {
             val d = today.minusDays(((8 - i) * 7 + 3).toLong())
             dao.saveSession(null, press.id, d, listOf(WorkSet(w, r), WorkSet(w, r - 1), WorkSet(w, maxOf(5, r - 2))))
             dao.saveSession(null, pull.id, d, listOf(WorkSet(0.0, 6 + i / 2), WorkSet(0.0, 5 + i / 3)))
+            // Arme two days later, but not in a week that hasn't reached that day yet
+            if (!d.plusDays(2).isAfter(today)) dao.saveSession(null, curls.id, d.plusDays(2), listOf(WorkSet(25.0 + i, 10), WorkSet(25.0 + i, 9)))
             r += 1; if (r > 12) { r = 8; w += 2.0 }
         }
     }
@@ -114,4 +117,51 @@ class ScreenshotTallTest : ScreenshotBase() {
         rule.onAllNodesWithText("Ändern")[1].performClick()
         shoot("w360_tall_e1rm_editing")
     }
+}
+
+class ScreenshotSettingsTest : ScreenshotBase() {
+    @Test @Config(qualifiers = "w411dp-h1400dp-xxhdpi")
+    fun reminders() {
+        org.robolectric.Shadows.shadowOf(rule.activity.application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        seed()
+        waitFor("Erinnerungen einschalten ›")
+        rule.onNodeWithText("Erinnerungen einschalten ›").performClick()
+        rule.onNodeWithText("Serie-Erinnerungen").performClick()
+        waitFor("Test-Benachrichtigung senden")
+        shoot("w411_settings_reminders")
+    }
+}
+
+/** The home-screen widget in its three states. */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
+class WidgetScreenshotTest {
+    private val names = mapOf(1L to "Brust/Rücken", 2L to "Arme")
+    private val today = LocalDate.of(2026, 12, 10)
+    private fun d(s: String) = LocalDate.parse(s)
+
+    private fun shot(name: String, trainings: List<Pair<LocalDate, Long>>) {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val info = de.trainingslog.app.domain.Streaks.compute(trainings, listOf(1L, 2L), today)
+        val parent = android.widget.FrameLayout(ctx)
+        val v = de.trainingslog.app.widget.StreakWidget.views(ctx, info, names).apply(ctx, parent)
+        val px = (170 * ctx.resources.displayMetrics.density).toInt()
+        val spec = android.view.View.MeasureSpec.makeMeasureSpec(px, android.view.View.MeasureSpec.EXACTLY)
+        v.measure(spec, spec); v.layout(0, 0, px, px)
+        val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(0xFF6B8CAE.toInt()) // wallpaper-ish backdrop
+        v.draw(android.graphics.Canvas(bmp))
+        java.io.File("build/screenshots").mkdirs()
+        java.io.FileOutputStream("build/screenshots/widget_$name.png").use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun active() = shot("active", listOf(
+        d("2026-11-16") to 1L, d("2026-11-18") to 2L, d("2026-11-23") to 1L, d("2026-11-25") to 2L,
+        d("2026-11-30") to 2L, d("2026-12-03") to 1L, d("2026-12-08") to 1L,
+    ))
+
+    @Test fun lost() = shot("lost", listOf(d("2026-11-09") to 1L, d("2026-11-11") to 2L, d("2026-11-16") to 1L, d("2026-11-17") to 2L))
+
+    @Test fun none() = shot("none", emptyList())
 }

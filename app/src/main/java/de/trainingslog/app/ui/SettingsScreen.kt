@@ -2,7 +2,25 @@ package de.trainingslog.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.trainingslog.app.reminders.Reminders
+import java.time.DayOfWeek
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,6 +68,8 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onBack: () -> Unit, notify
     val c = Tl.c
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<Backup?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch { notify.show(vm.exportTo(uri) ?: "Daten exportiert") }
@@ -71,6 +91,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onBack: () -> Unit, notify
             Modifier.fillMaxWidth().weight(1f).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
+            RemindersPanel(vm, notify)
             Panel {
                 PanelTitle("Trainingstage")
                 state.days.forEachIndexed { i, d -> DayNameRow(i, d) { name -> vm.renameDay(d.id, name); notify.show("Tag umbenannt") } }
@@ -82,9 +103,9 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onBack: () -> Unit, notify
                         "Beim Import werden alle vorhandenen Daten ersetzt.",
                     fontSize = 15.sp, color = c.mute, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrimaryButton("Daten exportieren", modifier = Modifier.weight(1f), onClick = { exporter.launch("trainingslog-${LocalDate.now()}.json") })
-                    GhostButton("Daten importieren", modifier = Modifier.weight(1f), onClick = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton("Daten exportieren", modifier = Modifier.fillMaxWidth(), onClick = { exporter.launch("trainingslog-${LocalDate.now()}.json") })
+                    GhostButton("Daten importieren", modifier = Modifier.fillMaxWidth(), onClick = {
                         importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                     })
                 }
@@ -107,7 +128,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onBack: () -> Unit, notify
                 }
             }
             Text(
-                "Trainingslog 1.0 · Alle Daten bleiben auf diesem Gerät.",
+                "Trainingslog $version · Alle Daten bleiben auf diesem Gerät.",
                 fontSize = 13.sp, color = c.mute, modifier = Modifier.padding(start = 4.dp),
             )
             Spacer(Modifier.height(8.dp).navigationBarsPadding())
@@ -135,6 +156,89 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onBack: () -> Unit, notify
                 }) { Text("Ersetzen", color = c.red, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = { TextButton(onClick = { pending = null }) { Text("Abbrechen", color = c.ink) } },
+        )
+    }
+}
+
+private val WEEKDAYS = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RemindersPanel(vm: MainViewModel, notify: Notifier) {
+    val c = Tl.c
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val s by vm.reminders.collectAsStateWithLifecycle()
+    var timePicker by remember { mutableStateOf(false) }
+    val blocked = "Benachrichtigungen sind für Trainingslog ausgeschaltet. Erlaube sie in den Android-Einstellungen."
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && Reminders.canNotify(context)) vm.setReminders(s.copy(enabled = true)) else notify.show(blocked)
+    }
+    fun enable(on: Boolean) {
+        when {
+            !on -> vm.setReminders(s.copy(enabled = false))
+            Reminders.canNotify(context) -> vm.setReminders(s.copy(enabled = true))
+            Build.VERSION.SDK_INT >= 33 -> permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else -> notify.show(blocked)
+        }
+    }
+
+    Panel {
+        PanelTitle("Erinnerungen")
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).toggleable(value = s.enabled, role = Role.Switch, onValueChange = ::enable)
+                .padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Serie-Erinnerungen", fontWeight = FontWeight.SemiBold, color = c.ink)
+                Text(
+                    "Nur an den gewählten Tagen und nur, wenn diese Woche noch ein Training fehlt.",
+                    fontSize = 14.sp, color = c.mute,
+                )
+            }
+            Switch(
+                checked = s.enabled, onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = c.red, checkedThumbColor = Color.White, uncheckedTrackColor = c.bg, uncheckedBorderColor = c.line),
+            )
+        }
+        if (s.enabled) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Uhrzeit", fontSize = 15.sp, color = c.mute, modifier = Modifier.weight(1f))
+                GhostButton(s.time + " Uhr", onClick = { timePicker = true })
+            }
+            Text("Tage", fontSize = 15.sp, color = c.mute, modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                DayOfWeek.entries.forEachIndexed { i, d ->
+                    val on = d in s.days
+                    Box(
+                        Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp))
+                            .then(if (on) Modifier.background(c.red) else Modifier.border(1.5.dp, c.line, RoundedCornerShape(8.dp)).background(c.bg))
+                            .toggleable(value = on, role = Role.Checkbox) { vm.setReminders(s.copy(days = if (it) s.days + d else s.days - d)) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(WEEKDAYS[i], fontWeight = FontWeight.SemiBold, color = if (on) Color.White else c.ink) }
+                }
+            }
+            if (s.days.isEmpty()) Text("Wähle mindestens einen Tag.", fontSize = 13.sp, color = c.red, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+            GhostButton("Test-Benachrichtigung senden", modifier = Modifier.padding(top = 14.dp).fillMaxWidth(), onClick = {
+                scope.launch { if (!vm.testReminder()) notify.show(blocked) }
+            })
+        }
+    }
+
+    if (timePicker) {
+        val st = rememberTimePickerState(initialHour = s.hour, initialMinute = s.minute, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { timePicker = false },
+            title = { Text("Uhrzeit für Erinnerungen") },
+            text = { TimePicker(st) },
+            confirmButton = {
+                TextButton(onClick = { vm.setReminders(s.copy(hour = st.hour, minute = st.minute)); timePicker = false }) {
+                    Text("OK", color = c.red, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { timePicker = false }) { Text("Abbrechen", color = c.ink) } },
         )
     }
 }

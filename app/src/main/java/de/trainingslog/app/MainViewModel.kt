@@ -10,6 +10,14 @@ import de.trainingslog.app.data.Backup
 import de.trainingslog.app.data.Day
 import de.trainingslog.app.data.Exercise
 import de.trainingslog.app.domain.SessionLog
+import de.trainingslog.app.domain.StreakInfo
+import de.trainingslog.app.domain.Streaks
+import de.trainingslog.app.reminders.ReminderSettings
+import de.trainingslog.app.reminders.Reminders
+import de.trainingslog.app.widget.StreakWidget
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import de.trainingslog.app.domain.WorkSet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,8 +40,17 @@ data class UiState(
     fun exercise(id: Long): Exercise? = exercises.firstOrNull { it.id == id }
     fun activeExercises(dayId: Long): List<Exercise> = exercises.filter { it.dayId == dayId && !it.archived }
     fun logs(exerciseId: Long): List<SessionLog> = sessions[exerciseId].orEmpty()
+
+    /** Weekly streak: every plan day with active exercises trained once between Monday and Sunday. */
+    fun streak(today: LocalDate): StreakInfo {
+        val dayOf = exercises.associate { it.id to it.dayId }
+        val active = exercises.filter { !it.archived }.map { it.dayId }.toSet()
+        val trainings = sessions.values.flatten().mapNotNull { l -> dayOf[l.exerciseId]?.let { l.date to it } }
+        return Streaks.compute(trainings, days.filter { it.id in active }.map { it.id }, today)
+    }
 }
 
+@OptIn(FlowPreview::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = AppDatabase.get(app).dao()
     private val prefs = app.getSharedPreferences("trainingslog", Context.MODE_PRIVATE)
@@ -41,6 +58,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = combine(dao.days(), dao.exercises(), dao.sessions()) { d, e, s ->
         UiState(true, d, e, s.map { it.toLog() }.groupBy { it.exerciseId })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
+
+    private val _reminders = MutableStateFlow(Reminders.load(app))
+    val reminders: StateFlow<ReminderSettings> = _reminders.asStateFlow()
+
+    init {
+        Reminders.schedule(app)
+        // Keep the home-screen widget in step with every change to the data.
+        viewModelScope.launch {
+            state.filter { it.loaded }.debounce(400).collect {
+                withContext(Dispatchers.IO) {
+                    try { StreakWidget.updateAll(app) } catch (_: Exception) { /* widget is best effort */ }
+                }
+            }
+        }
+    }
+
+    fun setReminders(s: ReminderSettings) {
+        _reminders.value = s
+        Reminders.save(getApplication(), s)
+    }
+
+    /** Posts the reminder right now. Returns false if notifications are blocked. */
+    suspend fun testReminder(): Boolean = withContext(Dispatchers.IO) { Reminders.notifyIfNeeded(getApplication(), force = true) }
 
     private val _dayId = MutableStateFlow(prefs.getLong(KEY_DAY, -1L))
     val selectedDayId: StateFlow<Long> = _dayId.asStateFlow()

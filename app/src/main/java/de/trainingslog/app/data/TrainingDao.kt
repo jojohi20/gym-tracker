@@ -31,6 +31,14 @@ interface TrainingDao {
     @Query("SELECT * FROM exercises ORDER BY dayId, position, id")
     suspend fun allExercises(): List<Exercise>
 
+    /** Date and plan day of every session, for the weekly streak. */
+    @Query("SELECT s.date AS date, e.dayId AS dayId FROM sessions s JOIN exercises e ON e.id = s.exerciseId")
+    suspend fun trainingDays(): List<TrainingDay>
+
+    /** Plan days that have at least one active exercise. */
+    @Query("SELECT DISTINCT dayId FROM exercises WHERE archived = 0")
+    suspend fun requiredDayIds(): List<Long>
+
     @Insert suspend fun insertDays(d: List<Day>)
     @Insert suspend fun insertExercise(e: Exercise): Long
     @Insert suspend fun insertExercises(e: List<Exercise>)

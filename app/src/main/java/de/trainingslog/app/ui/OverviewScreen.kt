@@ -57,6 +57,7 @@ fun OverviewScreen(
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
+    remindersOn: Boolean = true,
 ) {
     val c = Tl.c
     val day = state.days.firstOrNull { it.id == dayId }
@@ -84,6 +85,11 @@ fun OverviewScreen(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp + nav.calculateBottomPadding()),
         ) {
+            item {
+                val today = java.time.LocalDate.now()
+                val streak = remember(state, today) { state.streak(today) }
+                StreakCard(streak, state.days, remindersOn, onReminders = onSettings)
+            }
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
                     Text(day?.name.orEmpty(), style = condensed(26), color = c.ink, modifier = Modifier.weight(1f))

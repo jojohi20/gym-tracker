@@ -70,6 +70,8 @@ data class SessionWithSets(
     )
 }
 
+data class TrainingDay(val date: LocalDate, val dayId: Long)
+
 class Converters {
     @TypeConverter fun fromDate(d: LocalDate?): Long? = d?.toEpochDay()
     @TypeConverter fun toDate(v: Long?): LocalDate? = v?.let(LocalDate::ofEpochDay)

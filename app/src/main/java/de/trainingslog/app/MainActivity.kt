@@ -52,6 +52,7 @@ private fun App(vm: MainViewModel) {
     val c = Tl.c
     val state by vm.state.collectAsStateWithLifecycle()
     val storedDay by vm.selectedDayId.collectAsStateWithLifecycle()
+    val reminders by vm.reminders.collectAsStateWithLifecycle()
     // OVERVIEW, SETTINGS or an exercise id
     var route by rememberSaveable { mutableStateOf(OVERVIEW) }
     var editNew by remember { mutableStateOf<Long?>(null) }
@@ -70,6 +71,7 @@ private fun App(vm: MainViewModel) {
                 onOpen = { editNew = null; route = it },
                 onAdd = { scope.launch { val id = vm.addExercise(dayId); editNew = id; route = id } },
                 onSettings = { route = SETTINGS },
+                remindersOn = reminders.enabled,
             )
             SETTINGS -> SettingsScreen(state, vm, onBack = { route = OVERVIEW }, notify = notify)
             else -> ExerciseScreen(

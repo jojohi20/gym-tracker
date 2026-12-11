@@ -23,6 +23,12 @@ abstract class AppDatabase : RoomDatabase() {
                 .build()
                 .also { instance = it }
         }
+
+        /** Tests only: close and forget the instance so the next test starts fresh. */
+        internal fun resetForTests() = synchronized(this) {
+            instance?.close()
+            instance = null
+        }
     }
 }
 

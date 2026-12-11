@@ -190,12 +190,14 @@ fun ProgressChart(logs: List<SessionLog>, metric: Metric, modifier: Modifier) {
     }
 }
 
-/** Draws [s] with its baseline at [baseline]; align 0 = start, .5 = centre, 1 = end at [x]. Haloed in [halo]. */
+/** Draws [s] with its baseline at [baseline]; align 0 = start, .5 = centre, 1 = end at [x]. Backed by a small plate in [halo]. */
 private fun DrawScope.text(tm: TextMeasurer, s: String, style: TextStyle, color: Color, halo: Color, x: Float, baseline: Float, align: Float) {
-    val r = tm.measure(s, style)
+    val r = tm.measure(s, style.copy(color = color))
     val tl = Offset(x - r.size.width * align, baseline - r.firstBaseline)
-    drawText(r, color = halo, topLeft = tl, drawStyle = Stroke(4.dp.toPx(), join = StrokeJoin.Round))
-    drawText(r, color = color, topLeft = tl)
+    // Small plate in the background colour so labels stay readable where they cross a line.
+    val p = 2.dp.toPx()
+    drawRoundRect(halo, Offset(tl.x - p, tl.y + p), Size(r.size.width + 2 * p, r.size.height - 2 * p), CornerRadius(p * 2))
+    drawText(r, topLeft = tl)
 }
 
 private fun DrawScope.tooltip(tm: TextMeasurer, g: Geo, i: Int, log: SessionLog, value: Double, metric: Metric, bg: Color, ring: Color) {

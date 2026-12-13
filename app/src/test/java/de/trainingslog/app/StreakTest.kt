@@ -7,7 +7,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -78,25 +77,53 @@ class StreakTest {
         assertEquals(listOf(false, false, true), r.map { it.current })
     }
 
-    @Test fun reminderText() {
-        val names = mapOf(B to "Brust/Rücken", A to "Arme")
-        val open = Streaks.compute(listOf(d("2026-12-01") to A, d("2026-12-02") to B, d("2026-12-08") to B), req, today)
-        assertEquals("Deine Serie: 1 Woche" to "Diese Woche fehlt noch: Arme. Du hast bis Sonntag Zeit.", Streaks.reminderText(open, names, today))
-        val sunday = d("2026-12-13")
-        assertEquals("Letzte Chance für deine Serie", Streaks.reminderText(open, names, sunday)!!.first)
-        val none = Streaks.compute(emptyList(), req, today)
-        assertEquals("Trainiere diese Woche noch: Brust/Rücken und Arme.", Streaks.reminderText(none, names, today)!!.second)
-        val done = Streaks.compute(listOf(d("2026-12-07") to A, d("2026-12-08") to B), req, today)
-        assertNull(Streaks.reminderText(done, names, today))
+    private val names = mapOf(B to "Brust/Rücken", A to "Arme")
+    private val wed = d("2026-12-09")
+    private val fri = d("2026-12-11")
+    private val sun = d("2026-12-13")
+    private fun week(vararg t: Pair<LocalDate, Long>, at: LocalDate) =
+        Streaks.compute(listOf(d("2026-12-01") to A, d("2026-12-02") to B) + t, req, at) // last week complete
+
+    @Test fun wednesday_onlyIfNothingTrained() {
+        val nothing = week(at = wed)
+        assertEquals(
+            "Deine Serie: 1 Woche" to "Diese Woche fehlt noch: Brust/Rücken und Arme. Du hast bis Sonntag Zeit.",
+            Streaks.reminderText(nothing, names, wed),
+        )
+        val one = week(d("2026-12-08") to B, at = wed)
+        assertNull(Streaks.reminderText(one, names, wed))
     }
 
-    @Test fun nextReminderTime() {
-        val s = ReminderSettings(true, 18, 0, setOf(DayOfWeek.WEDNESDAY, DayOfWeek.SUNDAY))
-        // Thursday 10:00 → Sunday 18:00
-        assertEquals(LocalDateTime.of(2026, 12, 13, 18, 0), s.next(LocalDateTime.of(2026, 12, 10, 10, 0)))
-        // Wednesday 17:59 → same day 18:00; Wednesday 18:00 → Sunday
+    @Test fun fridayAndSunday_ifOneIsMissing() {
+        val oneFri = week(d("2026-12-08") to B, at = fri)
+        assertEquals("Deine Serie: 1 Woche" to "Diese Woche fehlt noch: Arme. Du hast bis Sonntag Zeit.", Streaks.reminderText(oneFri, names, fri))
+        val noneFri = week(at = fri)
+        assertEquals("Diese Woche fehlt noch: Brust/Rücken und Arme. Du hast bis Sonntag Zeit.", Streaks.reminderText(noneFri, names, fri)!!.second)
+        val oneSun = week(d("2026-12-08") to B, at = sun)
+        assertEquals("Letzte Chance für deine Serie" to "Heute fehlt noch: Arme. Sonst reißt deine Serie von 1 Woche.", Streaks.reminderText(oneSun, names, sun))
+        val doneSun = week(d("2026-12-08") to B, d("2026-12-10") to A, at = sun)
+        assertNull(Streaks.reminderText(doneSun, names, sun))
+    }
+
+    @Test fun otherDays_noReminder() {
+        val nothing = week(at = today) // Thursday
+        assertNull(Streaks.reminderText(nothing, names, today))
+        assertEquals("Diese Woche fehlt noch: Brust/Rücken und Arme. Du hast bis Sonntag Zeit.", Streaks.reminderText(nothing, names, today, force = true)!!.second)
+    }
+
+    @Test fun noStreakYet_texts() {
+        val none = Streaks.compute(emptyList(), req, wed)
+        assertEquals("Starte deine Serie" to "Trainiere diese Woche noch: Brust/Rücken und Arme.", Streaks.reminderText(none, names, wed))
+    }
+
+    @Test fun nextReminderTime_wedFriSun() {
+        val s = ReminderSettings(true, 18, 0)
+        // Monday → Wednesday; Wednesday 17:59 → same day; Wednesday 18:00 → Friday; Thursday → Friday; Friday evening → Sunday; Sunday evening → next Wednesday
+        assertEquals(LocalDateTime.of(2026, 12, 9, 18, 0), s.next(LocalDateTime.of(2026, 12, 7, 9, 0)))
         assertEquals(LocalDateTime.of(2026, 12, 9, 18, 0), s.next(LocalDateTime.of(2026, 12, 9, 17, 59)))
-        assertEquals(LocalDateTime.of(2026, 12, 13, 18, 0), s.next(LocalDateTime.of(2026, 12, 9, 18, 0)))
-        assertNull(s.copy(days = emptySet()).next(LocalDateTime.of(2026, 12, 9, 18, 0)))
+        assertEquals(LocalDateTime.of(2026, 12, 11, 18, 0), s.next(LocalDateTime.of(2026, 12, 9, 18, 0)))
+        assertEquals(LocalDateTime.of(2026, 12, 11, 18, 0), s.next(LocalDateTime.of(2026, 12, 10, 10, 0)))
+        assertEquals(LocalDateTime.of(2026, 12, 13, 18, 0), s.next(LocalDateTime.of(2026, 12, 11, 20, 0)))
+        assertEquals(LocalDateTime.of(2026, 12, 16, 18, 0), s.next(LocalDateTime.of(2026, 12, 13, 18, 30)))
     }
 }

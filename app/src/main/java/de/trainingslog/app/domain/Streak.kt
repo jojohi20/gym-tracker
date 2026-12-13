@@ -103,11 +103,25 @@ object Streaks {
         else -> names.dropLast(1).joinToString(", ") + " und " + names.last()
     }
 
-    /** Title and text of the reminder notification, or null if nothing is missing this week. */
+    /** Days on which a reminder may be sent. */
+    val REMINDER_DAYS = setOf(DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY, DayOfWeek.SUNDAY)
+
+    /**
+     * Wednesday: only if nothing has been trained yet this week.
+     * Friday and Sunday: if at least one workout is still missing.
+     */
+    fun shouldRemind(info: StreakInfo, day: DayOfWeek): Boolean = info.required.isNotEmpty() && when (day) {
+        DayOfWeek.WEDNESDAY -> info.doneThisWeek.none { it in info.required }
+        DayOfWeek.FRIDAY, DayOfWeek.SUNDAY -> !info.thisWeekComplete
+        else -> false
+    }
+
+    /** Title and text of the reminder notification, or null if no reminder is due today ([force]: always, for the test button). */
     fun reminderText(info: StreakInfo, dayNames: Map<Long, String>, today: LocalDate, force: Boolean = false): Pair<String, String>? {
         val missing = join(info.missing.mapNotNull { dayNames[it] })
+        if (!force && !shouldRemind(info, today.dayOfWeek)) return null
         if (info.thisWeekComplete || info.required.isEmpty()) {
-            return if (force) "Diese Woche geschafft" to "Beide Trainings sind erledigt. Deine Serie: ${weeks(info.weeks)}." else null
+            return "Diese Woche geschafft" to "Beide Trainings sind erledigt. Deine Serie: ${weeks(info.weeks)}."
         }
         val sunday = today.dayOfWeek == DayOfWeek.SUNDAY
         return when {

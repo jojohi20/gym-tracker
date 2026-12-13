@@ -21,7 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
+import de.trainingslog.app.domain.Streaks
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -30,13 +30,12 @@ data class ReminderSettings(
     val enabled: Boolean = false,
     val hour: Int = 18,
     val minute: Int = 0,
-    val days: Set<DayOfWeek> = setOf(DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY, DayOfWeek.SUNDAY),
 ) {
-    /** Next reminder time strictly after [now], or null if no weekday is selected. */
+    /** Next reminder check (Wednesday, Friday or Sunday at [hour]:[minute]) strictly after [now]. */
     fun next(now: LocalDateTime): LocalDateTime? {
         for (i in 0..7) {
             val date = now.toLocalDate().plusDays(i.toLong())
-            if (date.dayOfWeek !in days) continue
+            if (date.dayOfWeek !in Streaks.REMINDER_DAYS) continue
             val t = date.atTime(hour, minute)
             if (t.isAfter(now)) return t
         }
@@ -58,14 +57,12 @@ object Reminders {
             enabled = p.getBoolean("rem_on", def.enabled),
             hour = p.getInt("rem_hour", def.hour),
             minute = p.getInt("rem_min", def.minute),
-            days = p.getStringSet("rem_days", null)?.mapNotNull { it.toIntOrNull()?.let(DayOfWeek::of) }?.toSet() ?: def.days,
         )
     }
 
     fun save(context: Context, s: ReminderSettings) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("rem_on", s.enabled).putInt("rem_hour", s.hour).putInt("rem_min", s.minute)
-            .putStringSet("rem_days", s.days.map { it.value.toString() }.toSet())
             .apply()
         schedule(context)
     }

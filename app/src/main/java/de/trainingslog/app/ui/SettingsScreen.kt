@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -160,8 +161,6 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onBack: () -> Unit, notify
     }
 }
 
-private val WEEKDAYS = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun RemindersPanel(vm: MainViewModel, notify: Notifier) {
@@ -194,7 +193,7 @@ private fun RemindersPanel(vm: MainViewModel, notify: Notifier) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("Serie-Erinnerungen", fontWeight = FontWeight.SemiBold, color = c.ink)
                 Text(
-                    "Nur an den gewählten Tagen und nur, wenn diese Woche noch ein Training fehlt.",
+                    "Erinnert dich nur, wenn deine Serie in Gefahr ist.",
                     fontSize = 14.sp, color = c.mute,
                 )
             }
@@ -208,19 +207,20 @@ private fun RemindersPanel(vm: MainViewModel, notify: Notifier) {
                 Text("Uhrzeit", fontSize = 15.sp, color = c.mute, modifier = Modifier.weight(1f))
                 GhostButton(s.time + " Uhr", onClick = { timePicker = true })
             }
-            Text("Tage", fontSize = 15.sp, color = c.mute, modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DayOfWeek.entries.forEachIndexed { i, d ->
-                    val on = d in s.days
+            Text("Wann", fontSize = 15.sp, color = c.mute, modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp))
+            listOf(
+                "Mi" to "wenn diese Woche noch gar nicht trainiert wurde",
+                "Fr" to "wenn noch ein Training fehlt",
+                "So" to "wenn noch ein Training fehlt – letzte Chance",
+            ).forEach { (d, rule) ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp))
-                            .then(if (on) Modifier.background(c.red) else Modifier.border(1.5.dp, c.line, RoundedCornerShape(8.dp)).background(c.bg))
-                            .toggleable(value = on, role = Role.Checkbox) { vm.setReminders(s.copy(days = if (it) s.days + d else s.days - d)) },
+                        Modifier.size(width = 44.dp, height = 36.dp).clip(RoundedCornerShape(8.dp)).background(c.red),
                         contentAlignment = Alignment.Center,
-                    ) { Text(WEEKDAYS[i], fontWeight = FontWeight.SemiBold, color = if (on) Color.White else c.ink) }
+                    ) { Text(d, fontWeight = FontWeight.SemiBold, color = Color.White) }
+                    Text(rule, fontSize = 15.sp, color = c.ink, modifier = Modifier.padding(start = 10.dp).weight(1f))
                 }
             }
-            if (s.days.isEmpty()) Text("Wähle mindestens einen Tag.", fontSize = 13.sp, color = c.red, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
             GhostButton("Test-Benachrichtigung senden", modifier = Modifier.padding(top = 14.dp).fillMaxWidth(), onClick = {
                 scope.launch { if (!vm.testReminder()) notify.show(blocked) }
             })

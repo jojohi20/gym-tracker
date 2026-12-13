@@ -4,7 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -168,10 +172,13 @@ fun ExerciseScreen(
 private fun ColumnScope.ExerciseBody(state: UiState, ex: Exercise, startEditing: Boolean, vm: MainViewModel, onBack: () -> Unit, notify: Notifier) {
     val c = Tl.c
     val logs = state.logs(ex.id)
-    var metric by rememberSaveable { mutableStateOf(Metric.TOP) }
+    val scope = rememberCoroutineScope()
+    // One page per metric: swipe left/right on the stats or the chart to switch, the chips follow.
+    val metricPager = rememberPagerState { Metric.entries.size }
+    val metric = Metric.entries[metricPager.currentPage]
+    fun goMetric(i: Int) { scope.launch { metricPager.animateScrollToPage(i.coerceIn(0, Metric.entries.lastIndex)) } }
     val form = remember(ex.id) { EntryForm() }
     val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
     val formBringer = remember { BringIntoViewRequester() }
     val editBringer = remember { BringIntoViewRequester() }
     val focus = LocalFocusManager.current
@@ -189,14 +196,31 @@ private fun ColumnScope.ExerciseBody(state: UiState, ex: Exercise, startEditing:
         Modifier.fillMaxWidth().weight(1f).imePadding().verticalScroll(scroll).padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(16.dp))
-        Stats(logs)
-        Spacer(Modifier.height(16.dp))
-        Segmented(
-            options = Metric.entries, selected = metric, label = { it.label }, onSelect = { metric = it },
-            background = c.panel, inactiveText = c.ink, fontSize = 15.sp, modifier = Modifier.fillMaxWidth(),
-        )
-        Text("${metric.caption} (${metric.unit})", fontSize = 13.sp, color = c.mute, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
-        ProgressChart(logs, metric, Modifier.fillMaxWidth().height(300.dp).padding(top = 6.dp))
+        val swipeMetric = Modifier.pointerInput(Unit) {
+            var dx = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dx = 0f },
+                onDragEnd = {
+                    val min = 48.dp.toPx()
+                    if (dx < -min) goMetric(metricPager.currentPage + 1) else if (dx > min) goMetric(metricPager.currentPage - 1)
+                },
+            ) { ch, d -> ch.consume(); dx += d }
+        }
+        Column(swipeMetric) {
+            Stats(logs)
+            Spacer(Modifier.height(16.dp))
+            Segmented(
+                options = Metric.entries, selected = metric, label = { it.label }, onSelect = { goMetric(it.ordinal) },
+                background = c.panel, inactiveText = c.ink, fontSize = 15.sp, modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        HorizontalPager(state = metricPager, modifier = Modifier.fillMaxWidth(), pageSpacing = 16.dp) { page ->
+            val m = Metric.entries[page]
+            Column {
+                Text("${m.caption} (${m.unit})", fontSize = 13.sp, color = c.mute, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+                ProgressChart(logs, m, Modifier.fillMaxWidth().height(300.dp).padding(top = 6.dp))
+            }
+        }
 
         // Entry form
         Spacer(Modifier.height(22.dp))

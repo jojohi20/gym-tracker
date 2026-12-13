@@ -1,7 +1,7 @@
 package de.trainingslog.app.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -127,7 +127,8 @@ fun ProgressChart(logs: List<SessionLog>, metric: Metric, modifier: Modifier) {
                 }
             }
             .pointerInput(values, days) {
-                detectHorizontalDragGestures(
+                // Long-press and drag to scrub; a plain horizontal swipe is left to the pager (switches metric).
+                detectDragGesturesAfterLongPress(
                     onDragStart = { o -> sel = geo(values, days, size.width.toFloat(), size.height.toFloat(), this, tm).nearest(o.x) },
                 ) { ch, _ ->
                     ch.consume()

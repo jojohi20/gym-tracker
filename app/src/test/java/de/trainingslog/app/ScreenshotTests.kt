@@ -5,6 +5,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import de.trainingslog.app.data.AppDatabase
@@ -178,5 +184,51 @@ class ScreenshotWorkoutTest : ScreenshotBase() {
         rule.onNodeWithText("Speichern & weiter").performClick()
         waitFor("Heute: KG × 10 · KG × 7")
         shoot("w411_workout_2_after_save")
+    }
+}
+
+class SwipeDaysTest : ScreenshotBase() {
+    @Test @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun swipeSwitchesDays() {
+        seed()
+        waitFor("24 kg × 11")
+        rule.onNodeWithText("Klimmzüge breit").performTouchInput { swipeLeft() }
+        waitFor("▶ Training starten · Arme")
+        waitFor("Preacher Curls")
+        shoot("w411_swipe_arme")
+        rule.onNodeWithText("Preacher Curls").performTouchInput { swipeRight() }
+        waitFor("▶ Training starten · Brust/Rücken")
+        // the choice is remembered like a tab tap
+        val stored = rule.activity.getSharedPreferences("trainingslog", 0).getLong("dayId", -1)
+        org.junit.Assert.assertEquals(
+            AppDatabase.get(rule.activity).dao().let { runBlocking { it.allDays() } }.first { it.name == "Brust/Rücken" }.id,
+            stored,
+        )
+    }
+}
+
+class SwipeMetricsTest : ScreenshotBase() {
+    @Test @Config(qualifiers = "w411dp-h1400dp-xxhdpi")
+    fun swipeSwitchesMetric() {
+        seed()
+        waitFor("24 kg × 11")
+        rule.onNodeWithText("KH-Brustdrücken 30°").performClick()
+        rule.onNodeWithText("Top-Satz").assertIsSelected()
+        // swipe on the chart → e1RM
+        rule.onNodeWithContentDescription("Fortschritt Top-Satz", substring = true).performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onNodeWithText("e1RM").assertIsSelected()
+        // swipe on the stats boxes → Volumen
+        rule.onNodeWithText("Letzter Top-Satz").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Volumen").assertIsSelected()
+        shoot("w411_swipe_volumen")
+        // and back
+        rule.onNodeWithText("Bester Satz").performTouchInput { swipeRight() }
+        rule.waitForIdle()
+        rule.onNodeWithText("e1RM").assertIsSelected()
+        // tapping the chart still shows the tooltip
+        rule.onNodeWithContentDescription("Fortschritt e1RM", substring = true).performTouchInput { click(center) }
+        shoot("w411_swipe_tooltip")
     }
 }

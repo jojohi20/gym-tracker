@@ -28,7 +28,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import de.trainingslog.app.data.Day
+import de.trainingslog.app.domain.StreakInfo
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +69,19 @@ fun OverviewScreen(
     onStartWorkout: () -> Unit = {},
 ) {
     val c = Tl.c
-    val day = state.days.firstOrNull { it.id == dayId }
-    val exercises = state.activeExercises(dayId)
+    val days = state.days
+    val scope = rememberCoroutineScope()
+    // One page per training day: swipe left/right to switch, the tabs follow.
+    val pager = rememberPagerState(initialPage = days.indexOfFirst { it.id == dayId }.coerceAtLeast(0)) { days.size }
+    LaunchedEffect(pager.settledPage, days) {
+        days.getOrNull(pager.settledPage)?.let { if (it.id != dayId) onSelectDay(it.id) }
+    }
+    LaunchedEffect(dayId, days) {
+        val i = days.indexOfFirst { it.id == dayId }
+        if (i >= 0 && i != pager.currentPage && !pager.isScrollInProgress) pager.scrollToPage(i)
+    }
+    val day = days.getOrNull(pager.currentPage)
+    val exercises = day?.let { state.activeExercises(it.id) }.orEmpty()
     Column(Modifier.fillMaxSize().background(c.bg)) {
         Band {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -77,38 +95,23 @@ fun OverviewScreen(
                 }
             }
             Segmented(
-                options = state.days, selected = day, label = { it.name }, onSelect = { onSelectDay(it.id) },
+                options = days, selected = day, label = { it.name },
+                onSelect = { d -> scope.launch { pager.animateScrollToPage(days.indexOf(d)) } },
                 background = Color.White.copy(alpha = 0.1f), inactiveText = Color(0xFFDADAD5),
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 12.dp),
             )
         }
         val nav = WindowInsets.navigationBars.asPaddingValues()
-        LazyColumn(
-            Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
-        ) {
-            item {
-                val today = java.time.LocalDate.now()
-                val streak = remember(state, today) { state.streak(today) }
-                StreakCard(streak, state.days, remindersOn, onReminders = onSettings)
-            }
-            item {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-                    Text(day?.name.orEmpty(), style = condensed(26), color = c.ink, modifier = Modifier.weight(1f))
-                    Text("A = Aufwärmsatz", fontSize = 14.sp, color = c.mute)
-                }
-            }
-            items(exercises, key = { it.id }) { e -> ExerciseRow(e, state.logs(e.id)) { onOpen(e.id) } }
-            item {
-                Box(
-                    Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
-                        .border(1.5.dp, c.line, RoundedCornerShape(10.dp)).clickable(onClick = onAdd),
-                    contentAlignment = Alignment.Center,
-                ) { Text("+ Übung hinzufügen", fontWeight = FontWeight.SemiBold, color = c.mute) }
-            }
-        }
-        // Start / resume today's workout for this day
         val today = java.time.LocalDate.now()
+        val streak = remember(state, today) { state.streak(today) }
+        HorizontalPager(
+            state = pager, key = { days[it].id }, beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        ) { page ->
+            val d = days[page]
+            DayList(state, d, streak, remindersOn, onOpen, onAdd, onSettings)
+        }
+        // Start / resume today's workout for the visible day
         val done = exercises.count { e -> state.logs(e.id).any { it.date == today } }
         HorizontalDivider(color = c.line)
         Box(
@@ -121,9 +124,44 @@ fun OverviewScreen(
                     done > 0 -> "▶ Training fortsetzen · $done/${exercises.size}"
                     else -> "▶ Training starten · ${day?.name.orEmpty()}"
                 },
-                onClick = onStartWorkout, enabled = exercises.isNotEmpty(),
+                onClick = { day?.let { if (it.id != dayId) onSelectDay(it.id) }; onStartWorkout() },
+                enabled = exercises.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun DayList(
+    state: UiState,
+    day: Day,
+    streak: StreakInfo,
+    remindersOn: Boolean,
+    onOpen: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val c = Tl.c
+    val exercises = state.activeExercises(day.id)
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
+    ) {
+        item { StreakCard(streak, state.days, remindersOn, onReminders = onSettings) }
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+                Text(day.name, style = condensed(26), color = c.ink, modifier = Modifier.weight(1f))
+                Text("A = Aufwärmsatz", fontSize = 14.sp, color = c.mute)
+            }
+        }
+        items(exercises, key = { it.id }) { e -> ExerciseRow(e, state.logs(e.id)) { onOpen(e.id) } }
+        item {
+            Box(
+                Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                    .border(1.5.dp, c.line, RoundedCornerShape(10.dp)).clickable(onClick = onAdd),
+                contentAlignment = Alignment.Center,
+            ) { Text("+ Übung hinzufügen", fontWeight = FontWeight.SemiBold, color = c.mute) }
         }
     }
 }

@@ -84,7 +84,13 @@ abstract class ScreenshotBase {
         shoot("${prefix}_4_history")
         rule.activity.onBackPressedDispatcher.onBackPressed()
         waitFor("Arme")
-        rule.onNodeWithText("Arme").performClick()
+        // the neighbouring pager page is composed too, so pick the tab itself
+        rule.onNode(
+            androidx.compose.ui.test.hasText("Arme") and
+                androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab,
+                ),
+        ).performClick()
         shoot("${prefix}_5_arme")
     }
 }
@@ -131,7 +137,7 @@ class ScreenshotSettingsTest : ScreenshotBase() {
         org.robolectric.Shadows.shadowOf(rule.activity.application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         seed()
         waitFor("Erinnerungen einschalten ›")
-        rule.onNodeWithText("Erinnerungen einschalten ›").performClick()
+        rule.onAllNodesWithText("Erinnerungen einschalten ›")[0].performClick()
         rule.onNodeWithText("Serie-Erinnerungen").performClick()
         waitFor("Test-Benachrichtigung senden")
         shoot("w411_settings_reminders")

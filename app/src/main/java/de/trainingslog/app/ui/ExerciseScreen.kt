@@ -53,7 +53,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +75,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -103,43 +110,92 @@ import kotlin.math.roundToInt
 
 private var rowKeys = 0L
 
-class SetRowState(weight: String, reps: String) {
+/**
+ * One set row. [done] rows are real sets and get saved; rows that are not done are only
+ * suggestions from last time (shown grey) until the reps are changed or the circle is tapped.
+ */
+class SetRowState(weight: String, reps: String, done: Boolean) {
     val key = rowKeys++
     val weight = TextFieldState(weight)
     val reps = TextFieldState(reps)
+    var done by mutableStateOf(done)
 }
 
-/** State of the "Einheit eintragen" form. */
+/** Where the form saves to: the session id once there is one. [removable]: delete it again when emptied. */
+class SaveTarget(id: Long?, val removable: Boolean) {
+    var id by mutableStateOf(id)
+}
+
+/** State of the "Einheit eintragen" form. Every change is saved immediately (see [AutoSave]). */
 class EntryForm {
     var ready by mutableStateOf(false)
     var date by mutableStateOf(LocalDate.now())
     val rows = mutableStateListOf<SetRowState>()
-    var editingId by mutableStateOf<Long?>(null)
-    var resetAfterSave = false
+    /** Replaced on every [prefill]/[load], so a late save never lands in the wrong session. */
+    var target by mutableStateOf(SaveTarget(null, removable = true))
+        private set
+    /** Editing an older session from the history (not today's entry). */
+    val editingHistory get() = !target.removable
+    private var saved: Pair<LocalDate, List<WorkSet>>? = null
 
-    /** Sets of the last session, or empty rows equal to the work-set count. */
-    fun prefill(logs: List<SessionLog>, target: String) {
-        editingId = null
-        date = LocalDate.now()
+    /**
+     * Today's entry: today's session if there already is one (its sets done), plus the remaining
+     * sets of the previous session as suggestions; without history, empty rows for the work-set count.
+     */
+    fun prefill(logs: List<SessionLog>, target: String, today: LocalDate = LocalDate.now()) {
+        val current = logs.lastOrNull { it.date == today }
+        val previous = logs.lastOrNull { it.id != current?.id }
+        date = today
         rows.clear()
-        val last = logs.lastOrNull()
-        if (last != null) rows.addAll(last.sets.map { SetRowState(Fmt.input(it.weightKg), it.reps.toString()) })
-        else repeat(Calc.workSetCount(target)) { rows.add(SetRowState("", "")) }
+        current?.sets?.forEach { rows.add(SetRowState(Fmt.input(it.weightKg), it.reps.toString(), done = true)) }
+        val have = rows.size
+        if (previous != null) previous.sets.drop(have).forEach { rows.add(SetRowState(Fmt.input(it.weightKg), it.reps.toString(), done = false)) }
+        else repeat((Calc.workSetCount(target) - have).coerceAtLeast(0)) { rows.add(SetRowState("", "", done = false)) }
+        this.target = SaveTarget(current?.id, removable = true)
+        saved = snapshot()
         ready = true
     }
 
+    /** Edit a session from the history. */
     fun load(log: SessionLog) {
-        editingId = log.id
         date = log.date
         rows.clear()
-        rows.addAll(log.sets.map { SetRowState(Fmt.input(it.weightKg), it.reps.toString()) })
+        rows.addAll(log.sets.map { SetRowState(Fmt.input(it.weightKg), it.reps.toString(), done = true) })
+        target = SaveTarget(log.id, removable = false)
+        saved = snapshot()
     }
 
-    /** Rows without reps are ignored; empty weight = 0 (bodyweight). */
+    /** A new row below the last one, with its values; it counts once its reps are changed or ticked. */
+    fun addRow() {
+        val l = rows.lastOrNull()
+        rows.add(if (l != null) SetRowState(l.weight.text.toString(), l.reps.text.toString(), done = false) else SetRowState("", "", done = false))
+    }
+
+    /** Done rows with reps; empty weight = 0 (bodyweight). */
     fun collect(): List<WorkSet> = rows.mapNotNull { r ->
         val reps = Calc.parseNumber(r.reps.text.toString())?.roundToInt() ?: 0
-        if (reps <= 0) null else WorkSet(Calc.round2((Calc.parseNumber(r.weight.text.toString()) ?: 0.0).coerceAtLeast(0.0)), reps)
+        if (!r.done || reps <= 0) null else WorkSet(Calc.round2((Calc.parseNumber(r.weight.text.toString()) ?: 0.0).coerceAtLeast(0.0)), reps)
     }
+
+    fun snapshot(): Pair<LocalDate, List<WorkSet>> = date to collect()
+
+    /** Saves the current sets if they differ from what was last saved or loaded. */
+    fun save(vm: MainViewModel, exerciseId: Long) {
+        if (!ready) return
+        val now = snapshot()
+        if (now == saved) return
+        saved = now
+        vm.autosave(target, exerciseId, now.first, now.second)
+    }
+}
+
+/** Saves [form] on every change, and once more when it leaves the screen. */
+@Composable
+internal fun AutoSave(form: EntryForm, exerciseId: Long, vm: MainViewModel) {
+    LaunchedEffect(form, exerciseId) {
+        snapshotFlow { form.snapshot() }.collect { form.save(vm, exerciseId) }
+    }
+    DisposableEffect(form, exerciseId) { onDispose { form.save(vm, exerciseId) } }
 }
 
 @Composable
@@ -184,13 +240,12 @@ private fun ColumnScope.ExerciseBody(state: UiState, ex: Exercise, startEditing:
     val focus = LocalFocusManager.current
 
     LaunchedEffect(ex.id, state.loaded) { if (state.loaded && !form.ready) form.prefill(logs, ex.target) }
+    // The history session being edited was deleted (or the data was imported): back to today's entry.
     LaunchedEffect(logs) {
-        val eid = form.editingId
-        if (form.resetAfterSave || (eid != null && logs.none { it.id == eid })) {
-            form.resetAfterSave = false
-            form.prefill(logs, ex.target)
-        }
+        val id = form.target.id
+        if (form.editingHistory && id != null && logs.none { it.id == id }) form.prefill(logs, ex.target)
     }
+    AutoSave(form, ex.id, vm)
 
     Column(
         Modifier.fillMaxWidth().weight(1f).imePadding().verticalScroll(scroll).padding(horizontal = 16.dp),
@@ -225,35 +280,13 @@ private fun ColumnScope.ExerciseBody(state: UiState, ex: Exercise, startEditing:
         // Entry form
         Spacer(Modifier.height(22.dp))
         Panel(Modifier.bringIntoViewRequester(formBringer)) {
-            PanelTitle(if (form.editingId != null) "Einheit vom ${Fmt.dateShort(form.date)} ändern" else "Einheit eintragen")
+            PanelTitle(if (form.editingHistory) "Einheit vom ${Fmt.dateShort(form.date)} ändern" else "Einheit eintragen")
             EntryFormContent(form)
+            SaveStatus(form)
             Spacer(Modifier.height(12.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                GhostButton("+ Satz", onClick = {
-                    val l = form.rows.lastOrNull()
-                    form.rows.add(if (l != null) SetRowState(l.weight.text.toString(), l.reps.text.toString()) else SetRowState("", ""))
-                })
-                if (form.editingId != null) GhostButton("Abbrechen", onClick = { focus.clearFocus(); form.prefill(logs, ex.target) })
-                PrimaryButton(
-                    if (form.editingId != null) "Änderung speichern" else "Speichern",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val sets = form.collect()
-                        if (sets.isEmpty()) {
-                            notify.show("Trag mindestens einen Satz mit Wiederholungen ein.")
-                        } else {
-                            val editing = form.editingId
-                            vm.saveSession(ex.id, editing, form.date, sets)
-                            focus.clearFocus()
-                            if (editing != null) {
-                                form.resetAfterSave = true
-                                notify.show("Änderung gespeichert")
-                            } else {
-                                notify.show("Gespeichert: " + Fmt.set(Calc.topSet(sets)!!))
-                            }
-                        }
-                    },
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                GhostButton("+ Satz", onClick = { form.addRow() })
+                if (form.editingHistory) PrimaryButton("Fertig", modifier = Modifier.weight(1f), onClick = { focus.clearFocus(); form.prefill(logs, ex.target) })
             }
             Text(
                 "Vorausgefüllt mit deiner letzten Einheit. Nur Arbeitssätze eintragen. 0 kg bedeutet Körpergewicht.",
@@ -278,6 +311,7 @@ private fun ColumnScope.ExerciseBody(state: UiState, ex: Exercise, startEditing:
                         scope.launch { formBringer.bringIntoView() }
                     })
                     IconButton(onClick = {
+                        if (form.target.id == l.id) form.prefill(logs.filter { it.id != l.id }, ex.target)
                         vm.deleteSession(l)
                         notify.show("Einheit vom ${Fmt.dateShort(l.date)} gelöscht", "Rückgängig") { vm.restoreSession(l) }
                     }) { Icon(Icons.Close, "Einheit vom ${Fmt.dateShort(l.date)} löschen", tint = c.mute, modifier = Modifier.size(20.dp)) }
@@ -341,6 +375,18 @@ private fun Stats(logs: List<SessionLog>) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+/** "Automatisch gespeichert" once the entry is in the database, otherwise how saving works. */
+@Composable
+internal fun SaveStatus(form: EntryForm, modifier: Modifier = Modifier) {
+    val c = Tl.c
+    val saved = form.target.id != null
+    Text(
+        if (saved) "✓ Automatisch gespeichert" else "Jeder Satz wird sofort gespeichert, sobald du Wiederholungen einträgst oder den Kreis antippst.",
+        fontSize = 13.sp, color = if (saved) c.red else c.mute, fontWeight = if (saved) FontWeight.SemiBold else FontWeight.Normal,
+        modifier = modifier.padding(start = 4.dp, top = 2.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
 @Composable
 internal fun EntryFormContent(form: EntryForm, showDate: Boolean = true) {
     val c = Tl.c
@@ -374,36 +420,44 @@ internal fun EntryFormContent(form: EntryForm, showDate: Boolean = true) {
         val btn = when {
             maxWidth >= 380.dp -> 44.dp
             maxWidth >= 330.dp -> 40.dp
-            else -> 36.dp
+            else -> 30.dp
         }
+        // tick circle and remove button
+        val side = if (maxWidth >= 330.dp) 36.dp else 32.dp
         val gap = if (maxWidth >= 330.dp) 6.dp else 4.dp
         Column {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                Spacer(Modifier.width(20.dp))
-                Text("kg", fontSize = 13.sp, color = c.mute, textAlign = TextAlign.Center, modifier = Modifier.weight(1.15f))
+                Spacer(Modifier.width(side))
+                Text("kg", fontSize = 13.sp, color = c.mute, textAlign = TextAlign.Center, modifier = Modifier.weight(1.1f))
                 Spacer(Modifier.width(12.dp))
-                Text("Wdh.", fontSize = 13.sp, color = c.mute, textAlign = TextAlign.Center, modifier = Modifier.weight(.85f))
-                Spacer(Modifier.width(44.dp))
+                Text("Wdh.", fontSize = 13.sp, color = c.mute, textAlign = TextAlign.Center, modifier = Modifier.weight(.9f))
+                Spacer(Modifier.width(side))
             }
             form.rows.forEachIndexed { i, row ->
                 androidx.compose.runtime.key(row.key) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${i + 1}", style = condensed(18), color = c.mute, textAlign = TextAlign.Center, modifier = Modifier.width(20.dp))
+                        SetCheck(i, row.done, side) { row.done = !row.done }
+                        val ink = if (row.done) c.ink else c.mute
                         Stepper(
-                            state = row.weight, decimal = true, btn = btn,
+                            state = row.weight, decimal = true, btn = btn, textColor = ink,
                             label = "Gewicht Satz ${i + 1} in kg", stepLabel = "Gewicht",
                             onStep = { d -> row.weight.setTextAndPlaceCursorAtEnd(Fmt.input(Calc.stepWeight(Calc.parseNumber(row.weight.text.toString()) ?: 0.0, d))) },
-                            modifier = Modifier.weight(1.15f),
+                            modifier = Modifier.weight(1.1f),
                         )
                         Text("×", color = c.mute, textAlign = TextAlign.Center, modifier = Modifier.width(12.dp))
+                        // Entering the reps is what makes a set count.
                         Stepper(
-                            state = row.reps, decimal = false, btn = btn,
+                            state = row.reps, decimal = false, btn = btn, textColor = ink,
                             label = "Wiederholungen Satz ${i + 1}", stepLabel = "Wiederholungen",
-                            onStep = { d -> row.reps.setTextAndPlaceCursorAtEnd(Calc.stepReps(Calc.parseNumber(row.reps.text.toString())?.roundToInt() ?: 0, d).toString()) },
-                            modifier = Modifier.weight(.85f),
+                            onStep = { d ->
+                                row.reps.setTextAndPlaceCursorAtEnd(Calc.stepReps(Calc.parseNumber(row.reps.text.toString())?.roundToInt() ?: 0, d).toString())
+                                row.done = true
+                            },
+                            onType = { row.done = true },
+                            modifier = Modifier.weight(.9f),
                         )
                         Box(
-                            Modifier.size(44.dp, 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { form.rows.remove(row) }
+                            Modifier.size(side, 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { form.rows.remove(row) }
                                 .semantics { contentDescription = "Satz ${i + 1} entfernen" },
                             contentAlignment = Alignment.Center,
                         ) { Icon(Icons.Close, null, tint = c.mute, modifier = Modifier.size(18.dp)) }
@@ -414,10 +468,29 @@ internal fun EntryFormContent(form: EntryForm, showDate: Boolean = true) {
     }
 }
 
+/** Set number in a circle; filled with a tick once the set is done (and saved). Tap toggles. */
+@Composable
+private fun SetCheck(index: Int, done: Boolean, width: Dp, onToggle: () -> Unit) {
+    val c = Tl.c
+    Box(
+        Modifier.size(width, 48.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Checkbox, onClickLabel = if (done) "Satz zurücknehmen" else "Satz als erledigt markieren", onClick = onToggle)
+            .semantics { contentDescription = "Satz ${index + 1}"; stateDescription = if (done) "erledigt" else "Vorschlag" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(28.dp).clip(CircleShape)
+                .then(if (done) Modifier.background(c.red) else Modifier.border(2.dp, c.line, CircleShape)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (done) Text("✓", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+            else Text("${index + 1}", style = condensed(17), color = c.mute)
+        }
+    }
+}
+
 private val decimalRe = Regex("^\\d{0,4}([.,]\\d{0,2})?$")
 private val intRe = Regex("^\\d{0,3}$")
-private val DecimalInput = InputTransformation { if (!decimalRe.matches(asCharSequence())) revertAllChanges() }
-private val IntInput = InputTransformation { if (!intRe.matches(asCharSequence())) revertAllChanges() }
 
 /** Number field with − / + buttons. Accepts "," and "." as decimal separator. */
 @Composable
@@ -429,9 +502,16 @@ private fun Stepper(
     label: String,
     stepLabel: String,
     modifier: Modifier,
+    textColor: Color = Tl.c.ink,
+    onType: () -> Unit = {},
 ) {
     val c = Tl.c
     var focused by remember { mutableStateOf(false) }
+    val typed by rememberUpdatedState(onType)
+    val transformation = remember(decimal) {
+        val re = if (decimal) decimalRe else intRe
+        InputTransformation { if (!re.matches(asCharSequence())) revertAllChanges() else if (changes.changeCount > 0) typed() }
+    }
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier.height(48.dp).clip(shape).border(1.5.dp, if (focused) c.blue else c.line, shape).background(c.bg),
@@ -440,9 +520,9 @@ private fun Stepper(
         StepButton("−", "$stepLabel verringern", btn) { onStep(-1) }
         BasicTextField(
             state = state,
-            inputTransformation = if (decimal) DecimalInput else IntInput,
+            inputTransformation = transformation,
             lineLimits = TextFieldLineLimits.SingleLine,
-            textStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, textAlign = TextAlign.Center, color = c.ink, fontFeatureSettings = TNUM),
+            textStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, textAlign = TextAlign.Center, color = textColor, fontFeatureSettings = TNUM),
             keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number, imeAction = ImeAction.Next),
             cursorBrush = SolidColor(c.blue),
             modifier = Modifier.weight(1f).fillMaxHeight().onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },

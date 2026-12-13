@@ -4,6 +4,10 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertIsSelected
@@ -60,9 +64,13 @@ abstract class ScreenshotBase {
     }
 
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
-    protected fun waitFor(text: String) {
-        rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    protected fun waitFor(text: String, substring: Boolean = false) {
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    protected fun dao() = AppDatabase.get(rule.activity).dao()
+    protected fun sessionCount() = runBlocking { dao().sessions().first().size }
+    protected fun todaysSessions() = runBlocking { dao().sessions().first().count { it.session.date == LocalDate.now() } }
 
     protected fun shoot(name: String) {
         rule.waitForIdle()
@@ -185,11 +193,61 @@ class ScreenshotWorkoutTest : ScreenshotBase() {
         waitFor("24 kg × 11")
         shoot("w411_workout_0_overview")
         rule.onNodeWithText("▶ Training starten · Brust/Rücken").performClick()
-        waitFor("Speichern & weiter")
+        waitFor("Überspringen ›")
         shoot("w411_workout_1_start")
-        rule.onNodeWithText("Speichern & weiter").performClick()
-        waitFor("Heute: KG × 10 · KG × 7")
-        shoot("w411_workout_2_after_save")
+        // Suggestions from last time are not saved by themselves.
+        rule.waitForIdle()
+        assertEquals(0, todaysSessions())
+        // Raising the reps of set 1 makes it count: saved without any button.
+        rule.onAllNodesWithContentDescription("Wiederholungen erhöhen")[0].performClick()
+        waitFor("Heute: KG × 11")
+        waitFor("✓ Automatisch gespeichert")
+        // Ticking set 2 adds it to the same session.
+        rule.onNodeWithContentDescription("Satz 2").performClick()
+        waitFor("Heute: KG × 11 · KG × 7")
+        shoot("w411_workout_2_autosaved")
+        assertEquals(1, todaysSessions())
+        rule.onNodeWithText("Nächste Übung ›").performClick()
+        waitFor("1 von ", substring = true)
+        shoot("w411_workout_3_next")
+    }
+}
+
+/** Typing reps on the exercise screen saves at once, even when leaving right away. */
+class AutosaveExerciseTest : ScreenshotBase() {
+    @Test @Config(qualifiers = "w411dp-h1700dp-xxhdpi")
+    fun typedRepsAreSavedWhenLeavingImmediately() {
+        seed()
+        waitFor("24 kg × 11")
+        rule.onNodeWithText("KH-Brustdrücken 30°").performClick()
+        rule.onNodeWithText("Einheit eintragen").performScrollTo()
+        rule.waitForIdle()
+        assertEquals(0, todaysSessions())
+        rule.onNodeWithContentDescription("Wiederholungen Satz 1").performTextReplacement("12")
+        rule.activity.onBackPressedDispatcher.onBackPressed()
+        rule.waitForIdle()
+        rule.waitUntil(5_000) { todaysSessions() == 1 }
+        val sets = runBlocking { dao().sessions().first().first { it.session.date == LocalDate.now() }.sets }
+        assertEquals(listOf(12), sets.map { it.reps })
+    }
+}
+
+/** Editing a history session updates it in place instead of adding a new one. */
+class AutosaveHistoryTest : ScreenshotBase() {
+    @Test @Config(qualifiers = "w411dp-h1700dp-xxhdpi")
+    fun historyEditUpdatesSession() {
+        seed()
+        waitFor("24 kg × 11")
+        rule.onNodeWithText("KH-Brustdrücken 30°").performClick()
+        rule.onNodeWithText("Verlauf").performScrollTo()
+        val before = sessionCount()
+        rule.onAllNodesWithText("Ändern")[0].performScrollTo().performClick()
+        waitFor("ändern", substring = true)
+        rule.onNodeWithContentDescription("Wiederholungen Satz 1").performTextReplacement("15")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("24 kg × 15", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(before, sessionCount())
+        rule.onNodeWithText("Fertig").performClick()
+        waitFor("Einheit eintragen")
     }
 }
 

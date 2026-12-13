@@ -20,6 +20,10 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
 import de.trainingslog.app.domain.WorkSet
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import de.trainingslog.app.ui.SaveTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -90,8 +94,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putLong(KEY_DAY, id).apply()
     }
 
-    fun saveSession(exerciseId: Long, editingId: Long?, date: LocalDate, sets: List<WorkSet>) {
-        viewModelScope.launch { dao.saveSession(editingId, exerciseId, date, sets) }
+    private val saveLock = Mutex()
+
+    /**
+     * Writes the form's sets right away (autosave). Saves run one after another, so a quick
+     * second change updates the session the first one created instead of making another.
+     * Not cancellable: a change made just before leaving the screen still reaches the database.
+     * With no sets left, a session this form created is removed again; others are kept.
+     */
+    fun autosave(target: SaveTarget, exerciseId: Long, date: LocalDate, sets: List<WorkSet>) {
+        viewModelScope.launch(NonCancellable) {
+            saveLock.withLock {
+                val id = target.id
+                if (sets.isNotEmpty()) {
+                    target.id = dao.saveSession(id, exerciseId, date, sets)
+                } else if (id != null && target.removable) {
+                    dao.deleteSession(id)
+                    target.id = null
+                }
+            }
+        }
     }
 
     fun deleteSession(log: SessionLog) {

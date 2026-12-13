@@ -61,8 +61,9 @@ import java.time.LocalDate
 
 /**
  * Workout mode for one plan day: the whole exercise list, one exercise open at a time
- * with its sets pre-filled from last time. "Speichern & weiter" logs it for today and opens the next.
- * Progress comes from today's sessions, so leaving and coming back resumes the workout.
+ * with its sets pre-filled from last time. Every set is saved as soon as it is entered;
+ * "Nächste Übung" just moves on. Progress comes from today's sessions, so leaving and coming
+ * back resumes the workout.
  */
 @Composable
 fun WorkoutScreen(state: UiState, dayId: Long, vm: MainViewModel, onClose: () -> Unit, notify: Notifier) {
@@ -71,10 +72,8 @@ fun WorkoutScreen(state: UiState, dayId: Long, vm: MainViewModel, onClose: () ->
     val day = state.days.firstOrNull { it.id == dayId }
     val exercises = state.activeExercises(dayId)
     fun todayLog(e: Exercise): SessionLog? = state.logs(e.id).lastOrNull { it.date == today }
-    val doneCount = exercises.count { todayLog(it) != null }
-    // The exercise just saved counts as done before the database confirms it.
-    var justSaved by remember { mutableStateOf(setOf<Long>()) }
-    fun isDone(e: Exercise) = todayLog(e) != null || e.id in justSaved
+    fun isDone(e: Exercise) = todayLog(e) != null
+    val doneCount = exercises.count { isDone(it) }
     var current by rememberSaveable { mutableStateOf<Long?>(null) }
     var started by rememberSaveable { mutableStateOf(false) }
     if (!started && state.loaded) {
@@ -83,6 +82,8 @@ fun WorkoutScreen(state: UiState, dayId: Long, vm: MainViewModel, onClose: () ->
     }
     val focus = LocalFocusManager.current
     val allDone = exercises.isNotEmpty() && exercises.all { isDone(it) }
+    // Every exercise has sets: only shown once the last one is closed, so it does not interrupt.
+    val finished = allDone && current == null
 
     Column(Modifier.fillMaxSize().background(c.bg)) {
         Band {
@@ -107,7 +108,7 @@ fun WorkoutScreen(state: UiState, dayId: Long, vm: MainViewModel, onClose: () ->
             Modifier.fillMaxWidth().weight(1f).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         ) {
             Spacer(Modifier.height(12.dp))
-            if (allDone) FinishedCard(state, today, onClose)
+            if (finished) FinishedCard(state, today, onClose)
             if (exercises.isEmpty()) {
                 Text("Dieser Tag hat noch keine Übungen.", color = c.mute, modifier = Modifier.padding(8.dp))
             }
@@ -116,21 +117,11 @@ fun WorkoutScreen(state: UiState, dayId: Long, vm: MainViewModel, onClose: () ->
                 WorkoutItem(
                     index = i, exercise = e, logs = state.logs(e.id), today = todayLog(e), done = isDone(e), open = open,
                     onOpen = { focus.clearFocus(); current = if (open) null else e.id },
-                    onSkip = {
+                    vm = vm,
+                    isLast = nextOpen(exercises, e.id) { it.id == e.id || isDone(it) } == null,
+                    onNext = {
                         focus.clearFocus()
-                        current = nextOpen(exercises, e.id) { isDone(it) }
-                    },
-                    onSave = { form ->
-                        val sets = form.collect()
-                        if (sets.isEmpty()) {
-                            notify.show("Trag mindestens einen Satz mit Wiederholungen ein.")
-                        } else {
-                            vm.saveSession(e.id, form.editingId, today, sets)
-                            focus.clearFocus()
-                            justSaved = justSaved + e.id
-                            notify.show(e.name + ": " + Fmt.set(Calc.topSet(sets)!!))
-                            current = nextOpen(exercises, e.id) { it.id == e.id || isDone(it) }
-                        }
+                        current = nextOpen(exercises, e.id) { it.id == e.id || isDone(it) }
                     },
                 )
             }
@@ -161,8 +152,9 @@ private fun WorkoutItem(
     done: Boolean,
     open: Boolean,
     onOpen: () -> Unit,
-    onSkip: () -> Unit,
-    onSave: (EntryForm) -> Unit,
+    vm: MainViewModel,
+    isLast: Boolean,
+    onNext: () -> Unit,
 ) {
     val c = Tl.c
     val shape = RoundedCornerShape(14.dp)
@@ -203,21 +195,22 @@ private fun WorkoutItem(
             }
         }
         if (open) {
-            val form = remember(exercise.id, today?.id) {
-                EntryForm().apply { if (today != null) load(today) else prefill(logs, exercise.target) }
-            }
+            // Today's sets (if any) plus suggestions from last time; saved as they are entered.
+            val form = remember(exercise.id) { EntryForm().apply { prefill(logs, exercise.target, LocalDate.now()) } }
+            AutoSave(form, exercise.id, vm)
             Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
                 EntryFormContent(form, showDate = false)
+                SaveStatus(form, Modifier.padding(bottom = 8.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GhostButton("+ Satz", onClick = {
-                        val l = form.rows.lastOrNull()
-                        form.rows.add(if (l != null) SetRowState(l.weight.text.toString(), l.reps.text.toString()) else SetRowState("", ""))
-                    })
-                    if (today == null) GhostButton("Später", onClick = onSkip)
-                    PrimaryButton(
-                        if (today != null) "Ändern" else "Speichern & weiter",
-                        modifier = Modifier.weight(1f), onClick = { onSave(form) },
-                    )
+                    GhostButton("+ Satz", onClick = { form.addRow() })
+                    val label = when {
+                        isLast && done -> "Training abschließen"
+                        isLast -> "Schließen"
+                        done -> "Nächste Übung ›"
+                        else -> "Überspringen ›"
+                    }
+                    if (done) PrimaryButton(label, modifier = Modifier.weight(1f), onClick = onNext)
+                    else GhostButton(label, modifier = Modifier.weight(1f), onClick = onNext)
                 }
             }
         }

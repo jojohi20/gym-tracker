@@ -66,12 +66,16 @@ interface TrainingDao {
     @Query("DELETE FROM sessions WHERE id = :id")
     suspend fun deleteSession(id: Long)
 
+    @Query("SELECT COUNT(*) FROM sessions WHERE id = :id")
+    suspend fun sessionExists(id: Long): Int
+
     @Query("DELETE FROM days")
     suspend fun deleteAllDays()
 
     @Transaction
     suspend fun saveSession(sessionId: Long?, exerciseId: Long, date: LocalDate, sets: List<WorkSet>): Long {
-        val id = if (sessionId == null) {
+        // A session deleted meanwhile (e.g. from the history) is created again instead of failing.
+        val id = if (sessionId == null || sessionExists(sessionId) == 0) {
             insertSession(Session(exerciseId = exerciseId, date = date, createdAt = System.currentTimeMillis()))
         } else {
             updateSessionDate(sessionId, date)

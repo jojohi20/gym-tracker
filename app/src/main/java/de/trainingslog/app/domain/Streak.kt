@@ -104,20 +104,29 @@ object Streaks {
     }
 
     /** Days on which a reminder may be sent. */
-    val REMINDER_DAYS = setOf(DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY, DayOfWeek.SUNDAY)
+    val REMINDER_DAYS = setOf(DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY, DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+
+    /** Extra Sunday reminder, besides the chosen time. */
+    val SUNDAY_MORNING: java.time.LocalTime = java.time.LocalTime.of(10, 0)
 
     /**
      * Wednesday: only if nothing has been trained yet this week.
-     * Friday and Sunday: if at least one workout is still missing.
+     * Friday, Saturday and Sunday: if at least one workout is still missing.
      */
     fun shouldRemind(info: StreakInfo, day: DayOfWeek): Boolean = info.required.isNotEmpty() && when (day) {
         DayOfWeek.WEDNESDAY -> info.doneThisWeek.none { it in info.required }
-        DayOfWeek.FRIDAY, DayOfWeek.SUNDAY -> !info.thisWeekComplete
+        DayOfWeek.FRIDAY, DayOfWeek.SATURDAY, DayOfWeek.SUNDAY -> !info.thisWeekComplete
         else -> false
     }
 
     /** Title and text of the reminder notification, or null if no reminder is due today ([force]: always, for the test button). */
-    fun reminderText(info: StreakInfo, dayNames: Map<Long, String>, today: LocalDate, force: Boolean = false): Pair<String, String>? {
+    fun reminderText(
+        info: StreakInfo,
+        dayNames: Map<Long, String>,
+        today: LocalDate,
+        force: Boolean = false,
+        sundayMorning: Boolean = false,
+    ): Pair<String, String>? {
         val missing = join(info.missing.mapNotNull { dayNames[it] })
         if (!force && !shouldRemind(info, today.dayOfWeek)) return null
         if (info.thisWeekComplete || info.required.isEmpty()) {
@@ -125,6 +134,7 @@ object Streaks {
         }
         val sunday = today.dayOfWeek == DayOfWeek.SUNDAY
         return when {
+            info.alive && sunday && sundayMorning -> "Heute ist der letzte Tag der Woche" to "Noch offen: $missing. Trainiere heute, damit deine Serie von ${weeks(info.weeks)} hält."
             info.alive && sunday -> "Letzte Chance für deine Serie" to "Heute fehlt noch: $missing. Sonst reißt deine Serie von ${weeks(info.weeks)}."
             info.alive -> "Deine Serie: ${weeks(info.weeks)}" to "Diese Woche fehlt noch: $missing. Du hast bis Sonntag Zeit."
             info.lost -> "Hol dir deine Serie zurück" to "Seit ${days(info.lostDays)} ohne Serie. Diese Woche fehlt noch: $missing."

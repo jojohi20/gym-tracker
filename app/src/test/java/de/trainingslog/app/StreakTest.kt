@@ -116,14 +116,33 @@ class StreakTest {
         assertEquals("Starte deine Serie" to "Trainiere diese Woche noch: Brust/Rücken und Arme.", Streaks.reminderText(none, names, wed))
     }
 
-    @Test fun nextReminderTime_wedFriSun() {
+    @Test fun nextReminderTime_wedFriSatSun() {
         val s = ReminderSettings(true, 18, 0)
-        // Monday → Wednesday; Wednesday 17:59 → same day; Wednesday 18:00 → Friday; Thursday → Friday; Friday evening → Sunday; Sunday evening → next Wednesday
-        assertEquals(LocalDateTime.of(2026, 12, 9, 18, 0), s.next(LocalDateTime.of(2026, 12, 7, 9, 0)))
-        assertEquals(LocalDateTime.of(2026, 12, 9, 18, 0), s.next(LocalDateTime.of(2026, 12, 9, 17, 59)))
-        assertEquals(LocalDateTime.of(2026, 12, 11, 18, 0), s.next(LocalDateTime.of(2026, 12, 9, 18, 0)))
-        assertEquals(LocalDateTime.of(2026, 12, 11, 18, 0), s.next(LocalDateTime.of(2026, 12, 10, 10, 0)))
-        assertEquals(LocalDateTime.of(2026, 12, 13, 18, 0), s.next(LocalDateTime.of(2026, 12, 11, 20, 0)))
-        assertEquals(LocalDateTime.of(2026, 12, 16, 18, 0), s.next(LocalDateTime.of(2026, 12, 13, 18, 30)))
+        fun at(day: Int, h: Int, m: Int = 0) = LocalDateTime.of(2026, 12, day, h, m)
+        assertEquals(at(9, 18), s.next(at(7, 9)))        // Monday → Wednesday
+        assertEquals(at(9, 18), s.next(at(9, 17, 59)))   // Wednesday before → same day
+        assertEquals(at(11, 18), s.next(at(9, 18)))      // Wednesday at → Friday
+        assertEquals(at(12, 18), s.next(at(11, 20)))     // Friday evening → Saturday
+        assertEquals(at(13, 10), s.next(at(12, 18)))     // Saturday → Sunday 10:00
+        assertEquals(at(13, 18), s.next(at(13, 10)))     // Sunday 10:00 → Sunday 18:00
+        assertEquals(at(16, 18), s.next(at(13, 18, 30))) // Sunday evening → next Wednesday
+        // chosen time 10:00: Sunday has a single reminder
+        assertEquals(listOf(at(13, 10)), ReminderSettings(true, 10, 0).times(LocalDate.of(2026, 12, 13)))
+    }
+
+    @Test fun saturday_ifOneIsMissing() {
+        val sat = d("2026-12-12")
+        val one = week(d("2026-12-08") to B, at = sat)
+        assertEquals("Diese Woche fehlt noch: Arme. Du hast bis Sonntag Zeit.", Streaks.reminderText(one, names, sat)!!.second)
+        assertNull(Streaks.reminderText(week(d("2026-12-08") to B, d("2026-12-10") to A, at = sat), names, sat))
+    }
+
+    @Test fun sundayMorningAndEvening() {
+        val one = week(d("2026-12-08") to B, at = sun)
+        assertEquals(
+            "Heute ist der letzte Tag der Woche" to "Noch offen: Arme. Trainiere heute, damit deine Serie von 1 Woche hält.",
+            Streaks.reminderText(one, names, sun, sundayMorning = true),
+        )
+        assertEquals("Letzte Chance für deine Serie", Streaks.reminderText(one, names, sun)!!.first)
     }
 }

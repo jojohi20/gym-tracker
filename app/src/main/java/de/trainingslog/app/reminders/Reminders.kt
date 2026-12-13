@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import de.trainingslog.app.domain.Streaks
+import java.time.DayOfWeek
+import java.time.LocalTime
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -31,16 +33,20 @@ data class ReminderSettings(
     val hour: Int = 18,
     val minute: Int = 0,
 ) {
-    /** Next reminder check (Wednesday, Friday or Sunday at [hour]:[minute]) strictly after [now]. */
-    fun next(now: LocalDateTime): LocalDateTime? {
-        for (i in 0..7) {
-            val date = now.toLocalDate().plusDays(i.toLong())
-            if (date.dayOfWeek !in Streaks.REMINDER_DAYS) continue
-            val t = date.atTime(hour, minute)
-            if (t.isAfter(now)) return t
+    val localTime: LocalTime get() = LocalTime.of(hour, minute)
+
+    /** Reminder times on [date]: Wed/Fri/Sat/Sun at the chosen time, plus Sunday 10:00. */
+    fun times(date: LocalDate): List<LocalDateTime> {
+        val t = buildSet {
+            if (date.dayOfWeek in Streaks.REMINDER_DAYS) add(localTime)
+            if (date.dayOfWeek == DayOfWeek.SUNDAY) add(Streaks.SUNDAY_MORNING)
         }
-        return null
+        return t.sorted().map { date.atTime(it) }
     }
+
+    /** Next reminder check strictly after [now]. */
+    fun next(now: LocalDateTime): LocalDateTime? =
+        (0..7L).asSequence().flatMap { times(now.toLocalDate().plusDays(it)) }.firstOrNull { it.isAfter(now) }
 
     val time: String get() = "%02d:%02d".format(hour, minute)
 }
@@ -90,9 +96,12 @@ object Reminders {
     /** Posts the reminder if a training is still missing this week (always, when [force]). Returns false if nothing was posted. */
     suspend fun notifyIfNeeded(context: Context, force: Boolean = false): Boolean {
         if (!canNotify(context)) return false
-        val today = LocalDate.now()
+        val now = LocalDateTime.now()
+        val today = now.toLocalDate()
+        // The Sunday 10:00 reminder is the "morning" one if the chosen time is later in the day.
+        val morning = today.dayOfWeek == DayOfWeek.SUNDAY && now.toLocalTime().isBefore(load(context).localTime)
         val (info, names) = StreakSource.load(context, today)
-        val (title, text) = de.trainingslog.app.domain.Streaks.reminderText(info, names, today, force) ?: return false
+        val (title, text) = de.trainingslog.app.domain.Streaks.reminderText(info, names, today, force, morning) ?: return false
         ensureChannel(context)
         val open = PendingIntent.getActivity(
             context, 0,

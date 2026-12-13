@@ -204,14 +204,15 @@ private fun RemindersPanel(vm: MainViewModel, notify: Notifier) {
         }
         if (s.enabled) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Uhrzeit", fontSize = 15.sp, color = c.mute, modifier = Modifier.weight(1f))
+                Text("Uhrzeit (Sonntag zusätzlich 10:00)", fontSize = 15.sp, color = c.mute, modifier = Modifier.weight(1f))
                 GhostButton(s.time + " Uhr", onClick = { timePicker = true })
             }
             Text("Wann", fontSize = 15.sp, color = c.mute, modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp))
             listOf(
                 "Mi" to "wenn diese Woche noch gar nicht trainiert wurde",
                 "Fr" to "wenn noch ein Training fehlt",
-                "So" to "wenn noch ein Training fehlt – letzte Chance",
+                "Sa" to "wenn noch ein Training fehlt",
+                "So" to "um 10:00 und um ${s.time}, wenn noch ein Training fehlt",
             ).forEach { (d, rule) ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
